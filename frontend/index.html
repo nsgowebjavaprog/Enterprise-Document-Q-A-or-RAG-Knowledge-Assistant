@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Enterprise Document Q&A</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>📄 Enterprise Document Q&A</h1>
+      <p class="subtitle">Upload internal documents, then ask questions with citation-backed answers.</p>
+    </header>
+
+    <section class="upload-box">
+      <input type="file" id="fileInput" accept=".pdf,.txt" />
+      <button id="uploadBtn">Upload Document</button>
+      <span id="uploadStatus"></span>
+    </section>
+
+    <section class="doc-list">
+      <h3>Ingested Documents</h3>
+      <ul id="docList"></ul>
+    </section>
+
+    <section class="chat-box">
+      <div id="chatWindow" class="chat-window"></div>
+      <div class="chat-input">
+        <input type="text" id="questionInput" placeholder="Ask a question about your documents..." />
+        <button id="askBtn">Ask</button>
+      </div>
+    </section>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>

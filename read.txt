@@ -1,0 +1,60 @@
+### Follow:
+**1. What is RAG, and why not just fine-tune an LLM on your documents?**
+RAG retrieves relevant text chunks at query time and feeds them to the LLM as context, instead of baking knowledge into model weights. It's cheaper, updates instantly when documents change (no retraining), and lets you cite exact sources — fine-tuning can't easily do either.
+
+**2. Walk me through the flow when a user asks a question.**
+Question → embedded into a vector → Chroma does a similarity search against stored chunk vectors → top-k chunks returned → chunks + question inserted into a prompt template → sent to the LLM → answer returned with citations → logged to Postgres (history) and MLflow (metrics).
+
+**3. Why Chroma over Pinecone/Weaviate/FAISS?**
+Chroma runs embedded/local with zero external infra — ideal for a demo or small-to-mid scale app. At production scale I'd consider a managed vector DB for horizontal scaling, metadata filtering at scale, and multi-tenant isolation.
+
+**4. How do you decide chunk size and overlap?**
+Tradeoff: smaller chunks improve retrieval precision but can lose context; larger chunks preserve context but dilute relevance and cost more tokens. Overlap (150 chars here) prevents losing info at chunk boundaries. In practice I'd tune this against a labeled eval set.
+
+**5. How do you prevent the LLM from hallucinating?**
+The prompt restricts the model to the provided context and instructs it to say "I don't have enough information" when the answer isn't present. Temperature is set to 0 for consistency, and source chunks are returned so a human can verify.
+
+**6. Why separate PostgreSQL and the vector database?**
+Different access patterns: Postgres suits structured relational data (chat history, feedback, metadata) with strong consistency; a vector DB is optimized for high-dimensional similarity search, which Postgres isn't efficient at (though `pgvector` is a middle ground).
+
+**7. What's the role of MLflow here — this isn't a traditional ML model?**
+MLflow tracks retrieval/generation quality over time: latency, chunks retrieved, chunk size/overlap per run. It turns "I called an LLM API" into measurable, comparable experiments — e.g. comparing chunk_size=500 vs 1000.
+
+**8. How would you evaluate RAG quality quantitatively?**
+Retrieval precision/recall against a labeled Q&A set, answer faithfulness (does the answer only use retrieved content — checkable via LLM-as-judge or NLI model), and answer relevance. Log these as MLflow metrics per experiment.
+
+**9. What happens if no relevant documents are found?**
+The retriever still returns its top-k nearest neighbors even if weak matches, so the prompt is engineered to make the LLM say it doesn't know rather than force an answer. A stronger version adds a similarity-score threshold to filter weak matches before they reach the LLM.
+
+**10. How do you handle large PDFs or many documents efficiently?**
+Chunking keeps individual embedding calls small. Ingestion could move to a background task/queue (e.g. Celery) for large files instead of blocking the upload request; batch embedding calls reduce API overhead.
+
+**11. Why LangChain instead of calling the OpenAI API directly?**
+LangChain gives standardized abstractions for document loaders, text splitters, vector store integrations, and composable chains (LCEL), so swapping the LLM provider, vector store, or adding steps like re-ranking doesn't require rewriting the pipeline.
+
+**12. How would you add streaming responses?**
+Use FastAPI's `StreamingResponse` with the LLM's streaming API (`llm.stream()` in LangChain) and Server-Sent Events on the frontend, so tokens appear incrementally instead of waiting for the full answer.
+
+**13. How do you secure the OpenAI API key and other secrets?**
+Stored in `.env` (never committed — it's in `.gitignore`), loaded via `python-dotenv`, injected in Docker via `env_file`. In real production, I'd use a secrets manager (AWS Secrets Manager/Azure Key Vault) instead of a flat file.
+
+**14. What's the purpose of the `sources` metadata field?**
+Every chunk in Chroma carries its originating filename (and page number for PDFs) in metadata. This flows through retrieval into the prompt and API response, so both the LLM's citations and the UI's "Sources:" line trace back to a real document.
+
+**15. How would you support multiple users/departments with different document access?**
+Add an `owner`/`department` field to document metadata and filter Chroma queries with metadata filters (`where={"department": "HR"}`) tied to the authenticated user's permissions, rather than searching the whole collection.
+
+**16. Why is temperature set to 0 for the LLM?**
+For factual Q&A over internal docs, consistency matters more than creativity — temperature 0 minimizes variance in phrasing and reduces the chance of the model wandering from the provided context.
+
+**17. How would you deploy this to production (AWS)?**
+Containerize with the Dockerfile, push to ECR, run on ECS Fargate (or EKS) behind an ALB; RDS for PostgreSQL; S3 for uploaded documents; a managed vector DB or persistent EBS/EFS volume for Chroma; CloudWatch for logs; secrets in Secrets Manager.
+
+**18. What's the hardest part of building a RAG system, in your experience?**
+Getting retrieval quality right — chunking strategy, embedding model choice, and knowing when semantic search alone misses exact terms (product codes, names) that keyword/BM25 search would catch. That's why hybrid search is a common production upgrade.
+
+**19. How do you keep the vector store in sync when a source document is updated or deleted?**
+Track a document ID in metadata for every chunk. On re-upload, delete all chunks with that ID from Chroma before re-ingesting, so stale vectors don't linger. This app's current version doesn't implement delete yet — worth naming as a known gap and next step.
+
+**20. Why FastAPI over Flask/Django for this?**
+FastAPI gives async support (useful for I/O-bound LLM/embedding calls), automatic OpenAPI docs, and native Pydantic validation for request/response schemas — all reducing boilerplate for an API-first service like this.
